@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>MYDIGI Build | Construction marketplace and 3D house planner</title>
+<meta name="claude:search" content="A house planner and construction marketplace for India. Visitors enter plot size, facing, Vastu preference and rooms to get a dimensioned floor plan and a 3D model, then contact construction businesses.">
+<style>
+:root{--bg:#eef2f0;--card:#fff;--ink:#102c25;--line:#c9d6d0;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0c1a16;--card:#142822;--ink:#e8f1ed;--line:#2c473e;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#0c1a16;--card:#142822;--ink:#e8f1ed;--line:#2c473e;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}main{max-width:900px;margin:auto;padding:14px}
+h1{margin:6px 0}form{display:grid;grid-template-columns:1fr 1fr;gap:8px}label{font-size:13px}
+input,select,button,.btn{font:inherit;width:100%;padding:9px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink)}
+.bar{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.bar>*{width:auto;text-decoration:none}
+.go,[aria-pressed=true]{background:#f2b705;color:#102c25}.go{grid-column:1/-1}
+#plan{background:#fff;border-radius:8px;overflow:auto}#plan svg{display:block;width:100%}
+#view{height:460px;border-radius:8px;overflow:hidden;background:linear-gradient(#9fd0f5,#eaf6ff);touch-action:none;display:none}
+table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid var(--line);padding:5px;text-align:left}
+</style></head><body><main>
+<h1>MYDIGI Build: plan your house</h1>
+<form id="f"></form>
+<div class="bar" id="modes"></div><div class="bar" id="tabs"></div>
+<div id="plan"></div><div id="view"></div>
+<div class="bar"><button id="zi">Zoom in</button><button id="zo">Zoom out</button><a class="btn go" id="wa" target="_blank" rel="noopener">Send plan on WhatsApp</a></div>
+<div id="chk"></div>
+<p><small>Concept plan only. Room minimums follow National Building Code 2016 guidance. Setbacks differ by local authority, and structure and approval need a licensed architect or engineer.</small></p>
+<h2>Construction businesses</h2><div id="cats"></div>
+<h2>Get a quotation</h2>
+<form id="lead"><input id="ln" placeholder="Your name" maxlength="80" required><input id="lp" type="tel" placeholder="Mobile number" pattern="[0-9+ ]{10,15}" required><button class="go">Request a call back</button></form>
+<p id="lm"><small>By submitting, you agree that MYDIGI may contact you.</small></p>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=i=>document.getElementById(i),WA='https://wa.me/917894531187?text=';
+const sel=(id,t,o,v)=>`<label>${t}<select id="${id}">${o.map(([k,n])=>`<option value="${k}"${k==v?' selected':''}>${n}</option>`).join('')}</select></label>`,
+num=(id,t,v)=>`<label>${t} (ft)<input id="${id}" type="number" min="0" max="120" value="${v}" required></label>`,list=a=>a.map(x=>[x,x]);
+$('f').innerHTML=num('W','Plot width (road side)',30)+num('L','Plot depth',50)+sel('F','Entrance / road faces',[[90,'East'],[0,'North'],[180,'South'],[270,'West']],90)+sel('V','Vastu',[[1,'Yes, follow Vastu'],[0,'No']],1)+sel('N','Floors',list([1,2,3]),2)+sel('B','Bedrooms',list([1,2,3,4,5,6]),3)+sel('T','Bathrooms',list([1,2,3,4,5]),2)+sel('MD','Main door position',[[0,'Centre of front wall'],[1,'Side of front wall']],0)+sel('P','Car parking',[[0,'No car parking'],[1,'Front yard, open to sky'],[2,'Side of plot, covered car porch'],[3,'Side of plot, open to sky'],[4,'Outside the plot boundary']],1)+sel('ST','Staircase',[[0,'Internal private staircase'],[1,'External covered, ready for future floors'],[2,'External open, ready for future floors']],0)+sel('PO','Pooja room',[[1,'Yes'],[0,'No']],1)+sel('TH','3D theme',[[0,'Modern white'],[1,'Traditional warm'],[2,'Dark stone'],[3,'Earthy']],0)+num('SF','Front setback',10)+num('SR','Rear setback',3)+num('SS','Each side setback',3)+'<button class="go">Generate plan</button>';
+['Architects','Civil contractors','Material suppliers','Interior designers','Electrical and plumbing','Painting and flooring'].forEach(n=>$('cats').insertAdjacentHTML('beforeend',`<div class="bar"><b>${n}</b><a class="btn" target="_blank" rel="noopener" href="${WA+encodeURIComponent('I need: '+n)}">Find</a><a class="btn" target="_blank" rel="noopener" href="${WA+encodeURIComponent('Register my business: '+n)}">Register</a></div>`));
+const PW=3.5,DIR=['N','NE','E','SE','S','SW','W','NW'],PREF={Kitchen:[135,5],'Master bed':[225,5],Pooja:[45,5],Bath:[315,3],Bedroom:[270,1],Dining:[270,1],Stairs:[225,2]},FIX={Stairs:10.5,Bath:5,Pooja:4.5};
+const kind=n=>n.startsWith('Bedroom')?'Bedroom':n.startsWith('Bath')?'Bath':n;
+const ft=v=>{let i=Math.round(v*12);return Math.floor(i/12)+"'"+(i%12)+'"'};
+let D,floor=0,mode=0,zoom=1;
+function bearing(u,v){const F=+$('F').value*Math.PI/180,r=F+1.5*Math.PI,a=u-D.bw/2,b=D.bl/2-v;return(Math.atan2(a*Math.sin(r)+b*Math.sin(F),a*Math.cos(r)+b*Math.cos(F))*180/Math.PI+360)%360}
+function solve(names,side){
+ let seed=7;const rnd=()=>(seed=seed*16807%2147483647)/2147483647;let best,bs=-1e9;
+ for(let t=0;t<3000;t++){const c=[[],[]];if($('N').value>1&&$('ST').value==0)c[side].push('Stairs');
+  names.map(n=>[rnd(),n]).sort().forEach(([,n])=>c[rnd()<.5?0:1].push(n));
+  let s=0;const out=[];
+  c.forEach((col,i)=>{const fix=col.reduce((a,n)=>a+(FIX[kind(n)]||0),0),flex=col.filter(n=>!FIX[kind(n)]);if(!flex.length){col.push('Utility');flex.push('Utility')}
+   const d=(D.bl-D.ld-fix)/flex.length;s+=Math.min(0,d-9)*100-Math.abs(d-11);let v=D.ld;
+   col.forEach(n=>{const k=kind(n),h=FIX[k]||d,r={n,u:i?D.cw+PW:0,v,w:D.cw,d:h,side:i};v+=h;out.push(r);
+    if($('V').value==1&&PREF[k])s+=PREF[k][1]*3*Math.cos((bearing(r.u+r.w/2,r.v+h/2)-PREF[k][0])*Math.PI/180)})});
+  if(s>bs){bs=s;best=out}}
+ return best}
+function build(){
+ const g=k=>+$(k).value,W=g('W'),L=g('L'),n=g('N'),P=g('P'),ST=g('ST'),SS=ST?Math.max(g('SS'),3.5):g('SS'),SX=P==2||P==3?Math.max(g('SS'),10):g('SS'),SF=g('SF'),bw=W-SS-SX,bl=L-SF-g('SR');
+ D={W,L,SS,SX,P,ST,SF,bw,bl,cw:(bw-PW)/2,ld:Math.max(10,Math.min(14,bl*.3)),floors:[]};
+ D.car=!P?null:P==1?(SF>=8?{u:1,v:1-SF,w:14,d:Math.min(7,SF-2)}:null):P==4?{u:1,v:-SF-9,w:14,d:6.5}:{u:bw+(SX-6.5)/2,v:1-SF,w:6.5,d:14};
+ if(D.cw<7.9||bl-D.ld<16){$('chk').innerHTML='<b>This plot is too small for this layout after setbacks. It needs at least 19.5 ft building width and 26 ft building depth. Side parking takes 10 ft, so use a wider plot, reduce the side setback or choose another parking option.</b>';D=null;$('plan').innerHTML='';return}
+ const side=Math.cos((bearing(0,bl/2)-225)*Math.PI/180)>Math.cos((bearing(bw,bl/2)-225)*Math.PI/180)?0:1;
+ let beds=g('B'),baths=g('T'),no=0;
+ for(let f=0;f<n;f++){const nb=f?Math.ceil(beds/(n-f)):Math.floor(g('B')/n),nt=Math.min(baths,Math.ceil(baths/(n-f)));beds-=nb;baths-=nt;
+  const a=f?[]:['Kitchen','Dining',...(g('PO')?['Pooja']:[])];
+  for(let i=0;i<nb;i++){no++;a.push(no==1?'Master bed':'Bedroom '+no)}for(let i=0;i<nt;i++)a.push('Bath '+(i+1));
+  if(a.length<2)a.push('Study');
+  const rooms=solve(a,side);rooms.unshift({n:f?'Family lounge':'Living hall',u:0,v:0,w:bw,d:D.ld,side:0});
+  D.floors.push(plan(rooms,f))}
+ $('wa').href=WA+encodeURIComponent(`House plan: plot ${W}x${L} ft, ${$('F').selectedOptions[0].text} facing, ${n} floors, ${g('B')} bedrooms, ${g('T')} bathrooms, Vastu ${g('V')?'yes':'no'}`);
+ floor=Math.min(floor,n-1);show()}
+function plan(rooms,f){
+ const {bw,bl,cw,ld}=D,walls=[],fur=[];const wall=(h,at,a,b,t,o=[])=>walls.push({h,at,a,b,t,o});
+ const op=(c,w,k)=>({a:c-w/2,b:c+w/2,k}),cr=rooms.slice(1);
+ wall(1,0,0,bw,.75,f?[op(bw*.3,5,'win'),op(bw*.72,5,'win')]:$('MD').value==1?[op(2.75,3.5,'door'),op(bw*.45,4,'win'),op(bw*.78,4,'win')]:[op(bw/2,3.5,'door'),op(bw*.18,4,'win'),op(bw*.82,4,'win')]);
+ wall(1,bl,0,bw,.75,[op(bw/2,2.5,'win'),op(cw/2,3,'win'),op(bw-cw/2,3,'win')]);
+ for(const s of[0,1])wall(0,s*bw,0,bl,.75,[op(ld/2,4,'win'),...cr.filter(r=>r.side==s&&r.n!='Stairs').map(r=>op(r.v+r.d/2,kind(r.n)=='Bath'?2:Math.min(4,r.d-2),kind(r.n)=='Bath'?'vent':'win'))]);
+ if(D.ST&&f){const w=walls.find(w=>!w.h&&w.at==0);w.o=w.o.filter(o=>o.b<15.5||o.a>18.5);w.o.push({a:15.5,b:18.5,k:'door'})}
+ wall(1,ld,0,bw,.4,[op(bw/2,PW-.4,'open')]);
+ for(const s of[0,1]){const u=s?cw+PW:cw;wall(0,u,ld,bl,.4,cr.filter(r=>r.side==s).map(r=>{const k=kind(r.n),open=k=='Stairs'||k=='Dining',w=open?Math.min(6,r.d-1):k=='Bath'?2.5:3;return op(r.v+Math.min(r.d/2,w/2+.5),w,open?'open':'door')}))}
+ cr.forEach(r=>{if(r.v+r.d<bl-.2)wall(1,r.v+r.d,r.u,r.u+r.w,.4);
+  const k=kind(r.n),W=r.w,H=r.d,add=(x,y,w,d,h,c,y0=0)=>fur.push({u:r.u+(r.side?W-x-w:x),v:r.v+y,w,d,h,c,y0});
+  if(/bed/i.test(k)){const bwid=H>9.5?6:5;add(.5,(H-bwid)/2,6.25,bwid,1.6,'#8a5a36');add(.7,(H-bwid)/2+.4,1.3,bwid-.8,.4,'#fff',1.6);add(W-5.5,H-2.2,5,2,7,'#a67c52')}
+  if(k=='Kitchen'){add(.4,.3,2,H-.6,2.8,'#555');add(2.4,H-2.3,W-6,2,2.8,'#555');add(.7,H*.3,1.4,1.8,.2,'#111',2.8);add(.7,H*.65,1.4,1.5,.2,'#9cc',2.8);add(W-3,H-2.6,2.3,2.3,6,'#ccd')}
+  if(k=='Dining'){const x=W/2-2,y=H/2-1.5;add(x,y,4,3,2.5,'#7a5136');for(const i of[.4,2.4]){add(x+i,y-1.4,1.3,1.3,1.5,'#a67c52');add(x+i,y+3.1,1.3,1.3,1.5,'#a67c52')}}
+  if(k=='Bath'){add(.5,.5,1.4,2.2,1.4,'#fff');add(3,H-1.8,1.8,1.4,2.8,'#cde');add(W-3.5,.4,3,3,.2,'#9bd')}
+  if(k=='Pooja')add(.4,H/2-1.2,1.3,2.4,5,'#c9a227');
+  if(k=='Study'){add(.5,H/2-2,2,4,2.5,'#7a5136')}
+  if(k=='Stairs'){const fw=3,t=.82,x=.4;for(let i=0;i<8;i++){add(x,H-3.3-(8-i)*t+.0,fw,t,.59*(i+1),'#999');add(x+fw+.2,H-3.3-(i+1)*t,fw,t,.59*(i+10),'#aaa')}add(x,H-3.3,fw*2+.2,3,5.3,'#888')}
+ });
+ if(D.ST){for(let i=0;i<16;i++)fur.push({u:-3.3,v:2+i*.83,w:3,d:.83,h:.62*(i+1),c:'#999',y0:0});fur.push({u:-3.3,v:15.3,w:3,d:3.3,h:.5,c:'#888',y0:10})}
+ fur.push({u:bw-3.1,v:3,w:2.5,d:6,h:1.5,c:'#3f6b73',y0:0},{u:bw/2-1.5,v:4.5,w:3,d:2,h:1.2,c:'#7a5136',y0:0},{u:.6,v:4.5,w:1,d:5,h:2,c:'#222',y0:0});
+ return{rooms,walls,fur}}
+function svg(){
+ const {W,L,SS,SX,SF,bw,bl,ld,car}=D,F=D.floors[floor],X=u=>SS+u,Y=v=>L-SF-v;
+ let s=`<svg viewBox="-6 -6 ${W+12} ${L+22}" style="width:${zoom*100}%" font-family="sans-serif" text-anchor="middle" fill="#102c25">`;
+ const R=(x,y,w,h,f,st='none',sw=.1)=>s+=`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${f}" stroke="${st}" stroke-width="${sw}"/>`,T=(x,y,t,z=.8,r=0)=>s+=`<text x="${x}" y="${y}" font-size="${z}" transform="rotate(${r} ${x} ${y})">${t}</text>`;
+ R(0,0,W,L,'#f4f8f2','#d33',.2);
+ F.fur.forEach(o=>R(X(o.u),Y(o.v+o.d),o.w,o.d,'#e6e9e8','#667'));
+ F.walls.forEach(w=>{const seg=(a,b,fill,t)=>w.h?R(X(a),Y(w.at)-t/2,b-a,t,fill):R(X(w.at)-t/2,Y(b),t,b-a,fill);seg(w.a,w.b,'#222',w.t);
+  w.o.forEach(o=>{seg(o.a,o.b,'#fff',w.t+.05);if(o.k=='win'||o.k=='vent')seg(o.a,o.b,'#39f',.2);
+   if(o.k=='door'){const l=o.b-o.a,x=w.h?X(o.a):X(w.at),y=w.h?Y(w.at):Y(o.a),d=w.at>bw/2?1:-1;s+=`<path fill="none" stroke="#b45" stroke-width=".12" d="${w.h?`M${x} ${y}v${-l}A${l} ${l} 0 0 1 ${x+l} ${y}`:`M${x} ${y}h${d*l}A${l} ${l} 0 0 ${d>0?0:1} ${x} ${y-l}`}"/>`}})});
+ F.rooms.forEach(r=>{const x=X(r.u+r.w/2),y=Y(r.v+r.d/2);T(x,y,r.n,1);T(x,y+1.1,ft(r.w-.6)+' × '+ft(r.d-.4),.75)});
+ T(X(bw/2),Y(ld+4),'PASSAGE '+ft(PW-.4),.6,-90);
+ T(W/2,-1.5,'Plot width '+ft(W),1.1);T(-2,L/2,'Plot depth '+ft(L),1.1,-90);
+ T(W/2,Y(bl)-1,'Rear '+ft(+$('SR').value));T(W/2,L-SF/2,'Front setback '+ft(SF));
+ if(SS)T(SS/2,Y(bl*.7),'Side '+ft(SS),.7,-90);if(SX)T(W-.8,Y(bl*.7),'Side '+ft(SX),.7,-90);
+ if(D.ST)T(X(-1.7),Y(9),'STAIRS UP'+(D.ST==1?' (covered)':' (open)'),.8,-90);
+ if(car){R(X(car.u),Y(car.v+car.d),car.w,car.d,'#cfd8e6','#345',.2);T(X(car.u+car.w/2),Y(car.v+car.d/2),'CAR',1.2);if(D.P==2){s+=`<rect x="${X(bw+.5)}" y="${Y(16-SF)}" width="${SX-1}" height="15.5" fill="none" stroke="#c60" stroke-width=".25" stroke-dasharray="1 .6"/>`;T(X(bw+SX/2),Y(17-SF),'Covered porch',.7)}}
+ T(W/2,L+12,'ROAD ('+$('F').selectedOptions[0].text+' facing)',1.3);T(W/2,L+14,'Building '+ft(bw)+' × '+ft(bl),1);
+ s+=`<g transform="translate(${W+3} 0) rotate(${180-$('F').value})"><path d="M0 -2.5L1 1L0 .3L-1 1Z" fill="#d33"/><text y="2.6" font-size="1.4">N</text></g>`;
+ $('plan').innerHTML=s+'</svg>'}
+let R3,S,C,G,th=.5,ph=.8,rad=80;
+function three(){
+ if(!R3){R3=new THREE.WebGLRenderer({antialias:true,alpha:true});R3.shadowMap.enabled=true;$('view').append(R3.domElement);S=new THREE.Scene();C=new THREE.PerspectiveCamera(40,1,1,2000);G=new THREE.Group();const l=new THREE.DirectionalLight('#fff',.6);l.position.set(40,80,30);l.castShadow=true;Object.assign(l.shadow.camera,{left:-90,right:90,top:90,bottom:-90,far:300});l.shadow.mapSize.set(2048,2048);l.shadow.bias=-.001;S.add(G,l,new THREE.AmbientLight('#fff',.65))}
+ G.clear();const {W,L,SS,SF,bw,bl}=D,T=[['#f4f2ee','#d8cbb8'],['#f3e3bd','#b9714c'],['#6a7078','#e6e2da'],['#d9a577','#b98b62']][$('TH').value];
+ const box=(u,v,w,d,y,h,c)=>{if(w<=0||d<=0||h<=0)return;const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),new THREE.MeshStandardMaterial({color:c}));m.position.set(SS+u+w/2-W/2,y+h/2,L/2-SF-v-d/2);m.castShadow=m.receiveShadow=true;G.add(m)};
+ box(-SS,-SF,W,L,-1,.6,'#6f9b5c');
+ const house=mode==2,cut=house?10:5;
+ D.floors.forEach((F,i)=>{if(!house&&i!=floor)return;const y=house?i*10.5:0;box(0,0,bw,bl,y-.4,.4,T[1]);
+  F.fur.forEach(o=>box(o.u,o.v,o.w,o.d,y+o.y0,o.h,o.c));
+  F.walls.forEach(w=>{const seg=(a,b,z,h,c=T[0])=>{h=Math.min(h,cut-z);w.h?box(a,w.at-w.t/2,b-a,w.t,y+z,h,c):box(w.at-w.t/2,a,w.t,b-a,y+z,h,c)};
+   let p=w.a;[...w.o].sort((a,b)=>a.a-b.a).forEach(o=>{seg(p,o.a,0,10);p=o.b;const sill=o.k=='win'?3:o.k=='vent'?5:0;seg(o.a,o.b,0,sill);seg(o.a,o.b,7,3);if(sill)seg(o.a,o.b,sill,7-sill,'#6fb3d9');else if(o.k=='door'&&house)seg(o.a,o.b,0,7,'#6b3f26')});seg(p,w.b,0,10)})});
+ if(house){const y=D.floors.length*10.5;box(-.5,-.5,bw+1,bl+1,y-.4,.6,T[1]);for(const v of[0,bl-.4])box(0,v,bw,.4,y,3,T[0]);for(const u of[0,bw-.4])box(u,0,.4,bl,y,3,T[0])}
+ const lab=(t,u,v,y)=>{const c=document.createElement('canvas');c.width=320;c.height=72;const q=c.getContext('2d');q.fillStyle='#102c25';q.fillRect(0,0,320,72);q.fillStyle='#fff';q.font='bold 36px sans-serif';q.textAlign='center';q.fillText(t,160,48,310);const p=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(c),depthTest:false}));p.scale.set(7,1.6,1);p.position.set(SS+u-W/2,y,L/2-SF-v);G.add(p)};
+ const car=D.car;if(car){box(car.u,car.v,car.w,car.d,.2,2,'#b3362c');box(car.u+car.w*.15,car.v+car.d*.25,car.w*.7,car.d*.5,2.2,1.6,'#9ec9e2');lab('CAR PARKING',car.u+car.w/2,car.v+car.d/2,6);if(D.P==2){box(bw+.3,.5-SF,D.SX-.6,15.5,8.5,.4,T[1]);for(const u of[bw+.5,bw+D.SX-1])for(const v of[1-SF,15-SF])box(u,v,.5,.5,0,8.5,'#666')}}
+ if(D.ST){const top=house?D.floors.length:1;lab('STAIRS',-1.7,8,house?top*10.5+3:9);for(let i=0;i<top;i++){const y=house?i*10.5:0;for(let k=0;k<16;k+=5)box(-3.4,2+k*.83,.15,.15,y+.62*(k+1),3,'#333')}if(D.ST==1&&house){box(-3.5,1.5,3.5,17.5,top*10.5+8,.3,T[1]);for(const v of[1.5,18.7])box(-3.5,v,.3,.3,0,top*10.5+8,'#666')}}
+ D.floors[house?0:floor].rooms.forEach(r=>lab(r.n.toUpperCase(),r.u+r.w/2,r.v+r.d/2,6));
+ rad=Math.max(W,L)*1.8*zoom**-1;cam()}
+function cam(){const v=$('view'),a=v.clientWidth/v.clientHeight,r=rad*Math.max(1,.9/a);R3.setSize(v.clientWidth,v.clientHeight);C.aspect=a;C.updateProjectionMatrix();C.position.set(r*Math.sin(ph)*Math.sin(th),r*Math.cos(ph),r*Math.sin(ph)*Math.cos(th));C.lookAt(0,5,0);R3.render(S,C)}
+function tabs(id,a,cur,f){$(id).innerHTML='';a.forEach((t,i)=>{const b=document.createElement('button');b.textContent=t;b.setAttribute('aria-pressed',i==cur);b.onclick=()=>{f(i);show()};$(id).append(b)})}
+function show(){if(!D)return;tabs('modes',['2D plan','3D floor','3D house'],mode,i=>mode=i);tabs('tabs',mode==2?[]:D.floors.map((_,i)=>i?'Floor '+i:'Ground floor'),floor,i=>floor=i);
+ $('plan').style.display=mode?'none':'block';$('view').style.display=mode?'block':'none';
+ if(mode){try{three()}catch(e){$('view').textContent='3D could not start on this device.'}}else svg();
+ $('chk').innerHTML='<h3>Room check</h3><table><tr><th>Room</th><th>Clear size</th><th>Direction</th><th>NBC size</th></tr>'+D.floors[floor].rooms.map(r=>{const w=r.w-.6,d=r.d-.4,k=kind(r.n),m=/bed|Living|lounge/i.test(k)?[102,7.9]:k=='Kitchen'?[54,6]:k=='Bath'?[30,4]:null;return`<tr><td>${r.n}</td><td>${ft(w)} × ${ft(d)}</td><td>${DIR[Math.round(bearing(r.u+r.w/2,r.v+r.d/2)/45)%8]}</td><td>${m?(w*d>=m[0]&&Math.min(w,d)>=m[1]?'OK':'Small'):'-'}</td></tr>`}).join('')+'</table>'+(D.ST?'<p>External staircase: 3 ft straight flight, 17 risers of about 7.4", treads about 10". The top flight leads to the terrace for a future floor.</p>':$('N').value>1?'<p>Internal staircase: dog-legged, 3 ft flights, 17 risers of about 7", treads about 10".</p>':'')+(D.P==1&&!D.car?'<p><b>Front parking needs a front setback of 8 ft or more.</b></p>':'')}
+let p;$('view').onpointerdown=e=>{p=e;$('view').setPointerCapture(e.pointerId)};$('view').onpointermove=e=>{if(!p)return;th-=(e.clientX-p.clientX)*.01;ph=Math.min(1.45,Math.max(.05,ph-(e.clientY-p.clientY)*.01));p=e;cam()};$('view').onpointerup=$('view').onpointercancel=()=>p=null;
+$('zi').onclick=()=>{zoom*=1.25;show()};$('zo').onclick=()=>{zoom/=1.25;show()};
+$('f').onsubmit=e=>{e.preventDefault();build();$('modes').scrollIntoView()};
+const SB_URL='https://trqomoulgyirpgjdlnns.supabase.co',SB_KEY='sb_publishable_uqR-BXMi82iVBqBxFwp8UA_6Lasgomm';
+$('lead').onsubmit=async e=>{e.preventDefault();const plan=Object.fromEntries([...$('f').elements].filter(x=>x.id).map(x=>[x.id,x.value]));
+try{const r=await fetch(SB_URL+'/rest/v1/build_leads',{method:'POST',headers:{apikey:SB_KEY,'Content-Type':'application/json',Prefer:'return=minimal'},body:JSON.stringify({name:$('ln').value,phone:$('lp').value,plan})});if(!r.ok)throw 0;$('lm').textContent='Thank you. We will call you.';e.target.reset()}catch(x){$('lm').textContent='Could not send. Please use the WhatsApp button.'}};
+build();
+/* start page and linked design pages */
+const el=(tag,id,html='')=>{const e=document.createElement(tag);if(id)e.id=id;e.innerHTML=html;return e};
+const main=document.querySelector('main'),home=el('div','home'),nav=el('div','nav'),planBox=el('div','pPlan'),civ=el('div','pCivil'),elv=el('div','pElev'),boq=el('div','pBoq');nav.className='bar';
+main.insertBefore(nav,$('f'));main.insertBefore(home,$('f'));main.insertBefore(planBox,$('modes'));
+[$('modes'),$('tabs'),$('plan'),$('view'),$('zi').parentNode,$('chk')].forEach(e=>planBox.append(e));planBox.after(civ,elv,boq);
+const PAGES=[['home','Start'],['2d','2D plan'],['3d','3D plan'],['civil','Civil design and BBS'],['elev','Front elevation'],['boq','Estimate BOQ']];let page='home';
+home.innerHTML='<p>Plan your house, see it in 2D and 3D, then get a preliminary civil design and material estimate.</p>'+[['Plan your house',[['2d','Generate your 2D plan'],['3d','Generate your 3D plan']]],['Design and estimate',[['civil','Generate civil construction design'],['elev','Front elevation plan'],['boq','Estimate your BOQ']]]].map(([h,a])=>`<div class="card"><h2>${h}</h2>${a.map(([k,t])=>`<button data-p="${k}">${t}</button>`).join('')}</div>`).join('');
+home.onclick=e=>{if(e.target.dataset.p)go(e.target.dataset.p)};
+function go(p){page=p;nav.innerHTML='';PAGES.forEach(([k,t])=>{const b=el('button','',t);b.setAttribute('aria-pressed',k==p);b.onclick=()=>go(k);nav.append(b)});
+ const is3=p=='3d';home.style.display=p=='home'?'':'none';nav.style.display=p=='home'?'none':'';$('f').style.display=p=='home'?'none':'';
+ planBox.style.display=p=='2d'||is3?'':'none';civ.style.display=p=='civil'?'':'none';elv.style.display=p=='elev'?'':'none';boq.style.display=p=='boq'?'':'none';
+ if(p=='2d'){mode=0;show()}if(is3){mode=mode||1;show()}render()}
+const M=.3048,DIS='<p class="warn"><b>Disclaimer:</b> preliminary idea only, not for construction. RFC (released for construction) drawings and bar bending schedule must be designed and verified by a certified structural engineer after a soil test, and approved by the local authority (Municipality, Municipal Corporation / Mahanagarpalika or Development Authority).</p>';
+const table=(h,r)=>`<div style="overflow:auto"><table><tr>${h.map(x=>`<th>${x}</th>`).join('')}</tr>${r.map(a=>`<tr>${a.map(x=>`<td>${x}</td>`).join('')}</tr>`).join('')}</table></div>`;
+function struct(){const n=+$('N').value,{bw,bl,cw,ld}=D,xs=[0,cw,cw+PW,bw],ys=[0,ld],k=Math.ceil((bl-ld)/13);for(let i=1;i<=k;i++)ys.push(ld+(bl-ld)*i/k);
+ const span=Math.max(cw,...ys.slice(1).map((y,i)=>y-ys[i])),F=[4,5,6][n-1],depth=[4.5,5,5.5][n-1],col=n==3?[12,12,8]:[9,12,6],bd=span>12?15:12,nc=xs.length*ys.length,beam=ys.length*bw+xs.length*bl,area=bw*bl;
+ const s={n,xs,ys,F,depth,col,bd,nc,beam,area,thk:n==3?1.5:1.25};
+ const rows=[],add=(m,d,no,len)=>rows.push([m,d,Math.ceil(no),len,no*len*d*d/162]);
+ const h=(depth+2+n*10.5)*M,side=F*M-.1,bars=Math.ceil(side/.15)+1,beamM=beam*M*(n+1);
+ add('Footing mesh, both ways',12,nc*bars*2,side+.3);
+ add('Column main bars',12,nc*col[2],h+.3+n*.6);
+ add('Column ties @150 mm',8,nc*h/.15,2*(col[0]+col[1])*.0254-.16);
+ add('Beam main bars (2 top, 2 bottom)',12,4,beamM*1.15);
+ add('Beam extra bottom bars',16,2,beamM*.5);
+ add('Beam stirrups @150 mm',8,beamM/.15,2*(9+bd)*.0254-.04);
+ add('Slab bars @150 mm, both ways',8,(bw*M/.15+bl*M/.15)*n,(bw+bl)/2*M+.2);
+ s.bbs=rows;s.steel=rows.reduce((a,r)=>a+r[4],0);return s}
+function grid(s){const {bw,bl}=D;let g=`<svg viewBox="-4 -4 ${bw+8} ${bl+8}" style="width:100%;max-height:520px;background:#fff" font-size="1" text-anchor="middle">`;
+ s.ys.forEach((y,j)=>{g+=`<line x1="0" x2="${bw}" y1="${bl-y}" y2="${bl-y}" stroke="#777" stroke-width=".25"/>`;if(j)g+=`<text x="-2" y="${bl-(y+s.ys[j-1])/2}">${ft(y-s.ys[j-1])}</text>`});
+ s.xs.forEach((x,i)=>{g+=`<line y1="0" y2="${bl}" x1="${x}" x2="${x}" stroke="#777" stroke-width=".25"/>`;if(i)g+=`<text x="${(x+s.xs[i-1])/2}" y="${bl+2}">${ft(x-s.xs[i-1])}</text>`;
+  s.ys.forEach((y,j)=>g+=`<rect x="${x-.45}" y="${bl-y-.5}" width=".9" height="1" fill="#c22"/><text x="${x}" y="${bl-y-.8}">C${j*s.xs.length+i+1}</text>`)});
+ return g+`<text x="${bw/2}" y="${bl+3.5}">ROAD SIDE (column centre to centre)</text></svg>`}
+function civil(){const s=struct(),pit=s.F+1;civ.innerHTML='<h2>Preliminary civil design</h2>'+DIS+grid(s)+table(['Item','Basic design idea'],[
+ ['Columns',`${s.nc} nos, ${s.col[0]}" × ${s.col[1]}", ${s.col[2]} bars of 12 mm, 8 mm ties @150 mm`],['Plinth, floor and roof beams',`9" × ${s.bd}", 2+2 bars of 12 mm, 2 extra of 16 mm, 8 mm stirrups`],['Slab','5" (125 mm) thick, 8 mm @150 mm both ways'],
+ ['Footing',`${s.F}' × ${s.F}' × ${ft(s.thk)}, 12 mm @150 mm both ways`],['Excavation per pit',`${pit}' × ${pit}', ${ft(s.depth)} deep`],['PCC bed','4" thick, M10 (1:3:6)'],['RCC grade','M20 (1:1.5:3) minimum; M25 for coastal or wet sites'],['Steel','Fe500D'],['Clear cover','Footing 50, column 40, beam 25, slab 20 mm'],['Assumption','Medium soil, about 150 kN/m² bearing capacity']])+
+ '<h3>Bar bending schedule (approximate)</h3>'+table(['Member','Dia mm','Nos','Length m','Weight kg'],s.bbs.map(r=>[r[0],r[1],r[2],r[3].toFixed(2),Math.round(r[4])]))+`<p><b>Total steel: about ${Math.round(s.steel)} kg</b></p>`}
+function estimate(){const s=struct(),c=M**3,pit=(s.F+1)**2;
+ const exc=s.nc*pit*s.depth*c,pcc=s.nc*pit/3*c,rcc=(s.nc*s.F*s.F*s.thk+s.nc*s.col[0]*s.col[1]/144*(s.depth+2+s.n*10.5)+s.beam*(s.n+1)*.75*s.bd/12+s.area*s.n*5/12)*c;
+ let brick=0,face=0;D.floors.forEach(f=>f.walls.forEach(w=>{const a=(w.b-w.a)*9.25-w.o.reduce((t,o)=>t+(o.b-o.a)*(o.k=='win'?4:o.k=='vent'?2:7),0);brick+=Math.max(0,a)*w.t*c;face+=Math.max(0,a)*2*M*M}));
+ const W=1.05,cement=(rcc*8.07+pcc*4.44+brick*1.23+face*.066)*W,sand=(rcc*.42+pcc*.46+brick*.26+face*.0137)*W,agg=(rcc*.84+pcc*.92)*W,cft=v=>`${v.toFixed(1)} m³ (${Math.round(v*35.31)} cft)`;
+ boq.innerHTML='<h2>Estimated BOQ</h2>'+DIS+table(['Material or work','Quantity'],[['Cement (50 kg bags)',Math.ceil(cement)],['Reinforcement steel',Math.round(s.steel*W)+' kg'],['Sand',cft(sand)],['Aggregate',cft(agg)],['Bricks (modular)',Math.ceil(brick*500*W)],['Excavation',cft(exc)],['PCC M10',cft(pcc)],['RCC M20',cft(rcc)]])+'<p><small>Includes 5% wastage. Excludes flooring, finishes, doors, windows, plumbing, electrical, compound wall, staircase and soil filling.</small></p>'}
+function elevation(){const n=+$('N').value,{bw}=D,H=10.5,top=1.5+n*H;
+ const sv=+($('es')?.value||0),night=+($('nt')?.value||0);
+ const [wall,dark,accent,groove]=[['#f7f5f0','#2f3437','#b07a47','#8a5a30'],['#e9e6df','#1f2326','#8f969c','#666d73'],['#efe4d2','#4a3328','#c4643c','#96462a'],['#d9d9d6','#22252a','#c9a227','#8f7118']][sv];
+ let g=`<svg viewBox="-9 -9 ${bw+18} ${top+17}" style="width:100%;display:block;border-radius:10px"><defs>
+ <linearGradient id="sky" x2="0" y2="1"><stop stop-color="${night?'#101b3d':'#8cc6f2'}"/><stop offset="1" stop-color="${night?'#e08a5c':'#eef8ff'}"/></linearGradient>
+ <linearGradient id="gl" x2="1" y2="1"><stop stop-color="${night?'#ffe7a8':'#bfe4f7'}"/><stop offset=".5" stop-color="${night?'#ffc766':'#5f93b5'}"/><stop offset="1" stop-color="${night?'#e79a3c':'#2e5670'}"/></linearGradient></defs>
+ <rect x="-9" y="-9" width="${bw+18}" height="${top+17}" fill="url(#sky)"/>`;
+ const R=(x,y,w,h,f,o=1,rx=0)=>g+=`<rect x="${x}" y="${top-y-h}" width="${w}" height="${h}" rx="${rx}" fill="${f}" opacity="${o}"/>`,
+ C=(x,y,r,f)=>g+=`<circle cx="${x}" cy="${top-y}" r="${r}" fill="${f}"/>`,
+ glass=(x,y,w,h)=>{R(x-.25,y-.25,w+.5,h+.5,dark);R(x,y,w,h,'url(#gl)');const k=Math.max(2,Math.round(w/2));for(let i=1;i<k;i++)R(x+w*i/k-.06,y,.12,h,dark)},
+ lamp=(x,y)=>{if(night){C(x,y,1.1,'#ffd98a33');C(x,y,.25,'#fff0bd')}else R(x-.15,y-.3,.3,.6,dark)};
+ R(-9,-8,bw+18,8,night?'#23282c':'#7d8287');R(0,0,bw,1.5,dark);
+ D.floors.forEach((f,i)=>{const y=1.5+i*H;R(0,y,bw,H,wall);
+  if(i%2){R(bw*.04,y+.2,bw*.92,H-.2,dark);R(bw*.04+.7,y+.9,bw*.92-1.4,H-1.6,wall)}
+  R(bw*.64,y,bw*.3,H-.7,accent);for(let x=bw*.65;x<bw*.93;x+=.75)R(x,y,.22,H-.7,groove);
+  f.walls[0].o.forEach(o=>{const w=o.b-o.a;if(o.k=='door'){R(o.a-.5,y,w+1,8.6,dark);R(o.a,y,w,8,groove);for(let k=1;k<8;k+=1.4)R(o.a+.3,y+k,w-.6,.1,accent);R(o.a+w-.7,y+2.8,.2,2.4,'#e8e2d0');R(o.a-2.2,y+8.7,w+4.4,.55,dark);lamp(o.a-1.2,y+6)}
+   else glass(o.a,y+(i?.7:2),w,i?7.6:6)});
+  R(-.5,y+H-.7,bw+1,.7,dark);R(-.5,y+H-.15,bw+1,.15,'#ffffff',.6);
+  if(i){const x=bw*.08,w=bw*.52;R(x-.3,y-.2,w+.6,.55,dark);R(x,y+.35,w,2.8,'#bfe3f5',.4);R(x,y+3.1,w,.18,'#d9dde0');for(let p=x;p<=x+w;p+=w/4)R(p-.07,y+.35,.14,2.8,'#d9dde0');R(x+.8,y+.35,1,1,groove);C(x+1.3,y+2,.8,'#3f8a4c')}});
+ R(0,top,bw,2.6,wall);R(-.4,top+2.6,bw+.8,.35,dark);R(bw*.62,top,bw*.34,4.6,dark);R(bw*.64,top+.4,bw*.3,3.8,accent);
+ for(const x of[bw*.12,bw*.34,bw*.56]){R(x,top-.9,.5,.2,night?'#ffe3a0':'#777');if(night)C(x+.25,top-1.5,.9,'#ffd98a33')}
+ g+=`<text x="${bw*.33}" y="1.9" font-size="1.1" font-weight="bold" text-anchor="middle" fill="${dark}">MYDIGI HOME</text>`;
+ if(+$('ST').value)for(let k=0;k<16;k++)R(-4+k*.22,1.5+k*.62,.9,.3,dark);
+ if(+$('P').value==2){R(bw+.2,9.2,7.5,.6,dark);R(bw+7,0,.35,9.2,dark)}
+ for(const [x,w] of[[-7,bw*.25+7],[bw*.75,bw*.25+7]]){R(x,0,w,3.6,wall);R(x,3.6,w,.3,dark);for(let p=x+1;p<x+w-1;p+=1.1)R(p,.8,.35,2,accent)}
+ for(let p=bw*.25+.3;p<bw*.75;p+=.9)R(p,.3,.35,3.4,dark,.75);R(bw*.25,3.4,bw*.5,.2,dark);R(bw*.25,.6,bw*.5,.2,dark);
+ for(const x of[-5.5,bw+5.5]){R(x-.25,0,.5,6,'#6d4c33');C(x,7.5,2.1,'#3f7d45');C(x-1,6.4,1.4,'#4f9455');C(x+1.1,6.8,1.5,'#356b3b')}
+ for(const x of[-1.2,bw*.2,bw*.8,bw+1.2]){C(x,.4,.9,'#4f9455');lamp(x,4.6)}
+ const pick=(id,a,v)=>`<select id="${id}" onchange="elevation()">${a.map((t,i)=>`<option value="${i}"${i==v?' selected':''}>${t}</option>`).join('')}</select>`;
+ elv.innerHTML=`<h2>Front elevation (${$('F').selectedOptions[0].text} facing)</h2><div class="bar">${pick('es',['White and wood','Charcoal and concrete','Terracotta warm','Stone and gold'],sv)}${pick('nt',['Day view','Evening view'],night)}</div>`+g+`</svg><p>Front width ${ft(bw)} · height to roof slab ${ft(top)}</p><p><small>Concept only. Final elevation and approval drawings need a registered architect.</small></p>`}
+function render(){const f={civil,elev:elevation,boq:estimate}[page];if(!f)return;const box={civil:civ,elev:elv,boq}[page];if(D)f();else box.innerHTML='<p>Increase the plot size above to generate this.</p>'}
+const build0=build;build=()=>{build0();render()};
+document.head.append(el('style','','.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin:12px 0}.card h2{margin:0 0 8px}.card button{margin:4px 0;text-align:left;font-weight:600}.warn{border-left:4px solid #f2b705;padding-left:10px}'));
+document.querySelector('h1').textContent='MYDIGI Build';
+go('home');
+/* interior design and walkthrough */
+const intr=el('div','pInt',`<h2>Interior design and walkthrough</h2><div class="bar" id="ir"></div><div class="bar" id="io"></div><div id="iv" style="height:440px;border-radius:10px;overflow:hidden;touch-action:none"></div><div class="bar" id="ic"></div><p id="ii"></p><p><small>Drag to look around. Concept view; an interior designer should confirm measurements.</small></p>`);
+boq.after(intr);PAGES.push(['interior','Interiors']);
+const hc=el('div','','<h2>Interiors</h2><button data-p="interior">Kitchen, hall and bedroom walkthrough</button>');hc.className='card';home.append(hc);
+const LAY={Kitchen:['L-shaped','U-shaped','Parallel','Straight'],Hall:['Wood TV wall','Marble TV wall','Floating minimal'],Bedroom:['Padded headboard','Wood slat wall','Canopy frame']},
+PAL=[['Warm wood','#f3efe8','#a8744a','#2f3a3f','#d9c7ac'],['Modern grey','#eceeef','#7b838a','#c9a227','#b9bcbd'],['Sage and cream','#f2eee2','#8aa183','#5a4636','#d6c3a1'],['Royal blue','#eef0f4','#2f4a78','#c89b5a','#cbb69a']];
+let room='Kitchen',lay=0,pal=0,IR,IS,IC,yaw=0,pit=-.12,pos=[0,0],dim=[10,10],tour=false,t0=0;
+function frame(){if(!IR)return;const v=$('iv');IR.setSize(v.clientWidth,v.clientHeight);IC.aspect=v.clientWidth/v.clientHeight;IC.updateProjectionMatrix();IC.position.set(pos[0],5.4,pos[1]);IC.rotation.set(pit,yaw,0,'YXZ');IR.render(IS,IC)}
+function room3d(){tabs2();try{if(!IR){IR=new THREE.WebGLRenderer({antialias:true});IR.setPixelRatio(Math.min(devicePixelRatio,2));$('iv').append(IR.domElement);IC=new THREE.PerspectiveCamera(75,1,.1,200)}}catch(e){$('iv').textContent='3D could not start on this device.';return}
+ const r=D&&D.floors.flatMap(f=>f.rooms).find(r=>(room=='Hall'?/Living/:room=='Kitchen'?/Kitchen/:/bed/i).test(r.n)),w=r?r.w-.6:12,d=r?r.d-.4:12;dim=[w,d];
+ const [,wl,main,acc,flr]=PAL[pal];IS=new THREE.Scene();IS.add(new THREE.AmbientLight('#fff',.65));const pl=new THREE.PointLight('#ffe9c4',.55);pl.position.set(0,8.5,0);IS.add(pl);const dl=new THREE.DirectionalLight('#fff',.25);dl.position.set(4,8,6);IS.add(dl);
+ const mm=(g,c,x,y,z,glow)=>{const m=new THREE.Mesh(g,glow?new THREE.MeshBasicMaterial({color:c}):new THREE.MeshStandardMaterial({color:c,roughness:.6}));m.position.set(x,y,z);IS.add(m);return m},
+ B=(a,h,c,x,y,z,col,g)=>mm(new THREE.BoxGeometry(a,h,c),col,x,y,z,g),Y=(rad,h,x,y,z,col,g)=>mm(new THREE.CylinderGeometry(rad,rad,h,16),col,x,y,z,g),
+ L=-w/2,Rr=w/2,N=-d/2,S=d/2;
+ B(w,.2,d,0,-.1,0,flr);for(let x=L+2;x<Rr;x+=2)B(.03,.01,d,x,.01,0,'#999');B(w,.2,d,0,10.1,0,'#fff');
+ B(w,10,.2,0,5,N-.1,wl);B(w,10,.2,0,5,S+.1,wl);B(.2,10,d,L-.1,5,0,wl);B(.2,10,d,Rr+.1,5,0,wl);
+ for(const z of[N+1,S-1])B(w-2,.08,.15,0,9.9,z,'#ffe3a0',1);
+ B(.1,4,Math.min(5,d*.5),Rr-.02,5,1,'#bfe4ff',1);for(const z of[-1,1,3])B(.15,4.2,.12,Rr-.05,5,z,'#555');
+ B(3.2,7,.12,L+2.2,3.5,S-.02,main);
+ if(room=='Kitchen'){const base=(a,c,x,z)=>{B(a,2.7,c,x,1.35,z,main);B(a+.08,.18,c+.08,x,2.8,z,'#2b2b2b')},upper=(a,c,x,z)=>{B(a,2.4,c,x,6.2,z,wl);B(a,.08,c,x,4.95,z,'#ffe3a0',1)};
+  base(w,2,0,N+1);upper(w,1.1,0,N+.55);
+  if(lay<2){base(2,d*.65,L+1,N+2+d*.325);upper(1.1,d*.65,L+.55,N+2+d*.325)}
+  if(lay==1||lay==2){base(2,d*.65,Rr-1,N+2+d*.325)}
+  for(let x=L+2;x<Rr;x+=2)B(.04,2.5,.04,x,1.35,N+2.03,'#333');
+  B(2.4,.08,1.5,0,2.92,N+1,'#111');for(const x of[-.6,.6])Y(.35,.1,x,3,N+1,'#888');B(2.6,.5,1.6,0,5.2,N+.85,'#b9bec3');B(1,3.5,.8,0,7.2,N+.45,'#b9bec3');
+  B(1.6,.1,1.2,w/4+.5,2.92,N+1,'#c7ccd1');Y(.07,1,w/4+.5,3.4,N+.5,'#ddd');B(2.4,6.2,2.2,Rr-1.3,3.1,S-1.3,'#c5cace');B(.08,2,.08,Rr-2.55,3.8,S-1.6,'#555');
+  for(const x of[L+2.8,L+3.6])Y(.3,.8,x,3.3,N+.8,acc)}
+ if(room=='Hall'){const panel=Math.min(w-1,9);
+  if(lay==0){B(panel,8,.15,0,4.6,N+.1,main);for(let x=-panel/2;x<=panel/2;x+=.6)B(.15,8,.1,x,4.6,N+.22,'#6b4a30')}
+  if(lay==1){B(panel,8,.15,0,4.6,N+.1,'#e8e6e2');for(let i=0;i<6;i++)B(.05,7,.02,-panel/2+1+i*1.4,4.6,N+.2,'#9a9a9a').rotation.z=.5-i*.17}
+  B(5.4,3,.15,0,4.8,N+.35,'#0b0d10');B(panel-1,1.1,1.4,0,lay==2?1.6:.6,N+.8,lay==2?wl:acc);if(lay==2){B(panel,.15,.8,0,7,N+.5,main);B(panel,.05,.1,0,6.9,N+.8,'#ffe3a0',1)}
+  const sw=Math.min(7.5,w-2);B(sw,1.3,2.6,0,.85,S-2,main);B(sw,2,.7,0,2.2,S-.8,main);for(const s of[-1,1]){B(.7,2,2.6,s*sw/2,1.3,S-2,main);B(1.4,1.2,.5,s*sw/4,2.1,S-1.3,acc)}
+  B(sw,.06,Math.min(5,d*.45),0,.05,0,'#cdbfa8');Y(1.4,.2,0,1.3,0,acc);Y(.2,1.2,0,.6,0,'#333')}
+ if(room=='Bedroom'){const bw2=Math.min(6,w-3),bz=N+3.6;
+  B(bw2+.4,1,6.6,0,.6,bz,main);B(bw2,.7,6.3,0,1.4,bz,'#f6f6f6');B(bw2+.05,.2,3.8,0,1.85,bz+1.3,acc);for(const s of[-1,1]){B(bw2*.4,.4,1.2,s*bw2*.24,1.95,N+1.3,'#fff');B(1.5,1.6,1.5,s*(bw2/2+1.1),.8,N+1.1,main);Y(.4,.7,s*(bw2/2+1.1),2.6,N+1.1,'#ffe3a0',1)}
+  if(lay==0){for(let i=0;i<4;i++)B(bw2/4-.08,3.2,.4,-bw2/2+bw2/8+i*bw2/4,3,N+.3,acc)}
+  if(lay==1){for(let x=-bw2/2-1.5;x<=bw2/2+1.5;x+=.5)B(.2,9,.15,x,4.5,N+.1,main)}
+  if(lay==2){for(const x of[-bw2/2-.3,bw2/2+.3])for(const z of[N+.4,bz+3.3])B(.18,7.5,.18,x,3.75,z,acc);for(const z of[N+.4,bz+3.3])B(bw2+.8,.18,.18,0,7.5,z,acc);for(const x of[-bw2/2-.3,bw2/2+.3])B(.18,.18,bz+2.9-N,x,7.5,(N+.4+bz+3.3)/2,acc)}
+  const wd=Math.min(6,d-4);B(1.8,8,wd,L+.9,4,S-wd/2-.2,main);for(let i=1;i<3;i++)B(.05,8,.05,L+1.82,4,S-wd-.2+i*wd/3,'#333')}
+ $('ii').textContent=`${room} size from your plan: ${ft(w)} × ${ft(d)} · ${LAY[room][lay]} · ${PAL[pal][0]}`;frame()}
+function row(id,a,cur,f){$(id).innerHTML='';a.forEach((t,i)=>{const b=el('button','',t);b.setAttribute('aria-pressed',i==cur);b.onclick=()=>{f(i);room3d()};$(id).append(b)})}
+function tabs2(){const rs=Object.keys(LAY);row('ir',rs,rs.indexOf(room),i=>{room=rs[i];lay=0;reset()});row('io',LAY[room],lay,i=>lay=i);
+ let p=$('pals');if(!p){p=el('div','pals');p.className='bar';$('io').after(p)}row('pals',PAL.map(x=>x[0]),pal,i=>pal=i)}
+function reset(){tour=false;yaw=0;pit=-.12;const r=D&&D.floors.flatMap(f=>f.rooms).find(r=>(room=='Hall'?/Living/:room=='Kitchen'?/Kitchen/:/bed/i).test(r.n));pos=[0,(r?r.d-.4:12)/2-.8]}
+function step(k){const lim=(v,m)=>Math.max(-m,Math.min(m,v));pos=[lim(pos[0]-Math.sin(yaw)*k,dim[0]/2-.8),lim(pos[1]-Math.cos(yaw)*k,dim[1]/2-.8)];frame()}
+function walk(ts){if(!tour||page!='interior')return;if(!t0)t0=ts;const a=(ts-t0)/2600;pos=[Math.sin(a)*dim[0]*.28,Math.cos(a)*dim[1]*.32];yaw=Math.atan2(pos[0],pos[1]);frame();requestAnimationFrame(walk)}
+[['Auto walkthrough',()=>{tour=!tour;t0=0;if(tour)requestAnimationFrame(walk)}],['Forward',()=>step(1)],['Back',()=>step(-1)],['Turn left',()=>{yaw+=.4;frame()}],['Turn right',()=>{yaw-=.4;frame()}]].forEach(([t,f])=>{const b=el('button','',t);b.onclick=f;$('ic').append(b)});
+let ip;$('iv').onpointerdown=e=>{tour=false;ip=e;$('iv').setPointerCapture(e.pointerId)};$('iv').onpointermove=e=>{if(!ip)return;yaw+=(e.clientX-ip.clientX)*.006;pit=Math.max(-.8,Math.min(.6,pit+(e.clientY-ip.clientY)*.004));ip=e;frame()};$('iv').onpointerup=$('iv').onpointercancel=()=>ip=null;
+const go1=go;go=p=>{go1(p);tour=false;intr.style.display=p=='interior'?'':'none';if(p=='interior'){reset();room3d()}};
+const build1=build;build=()=>{build1();if(page=='interior'){reset();room3d()}};
+go('home');
+/* premium landing and OTP lock */
+let unlocked=false;try{unlocked=localStorage.getItem('mdb_ok')==='1'}catch(e){}
+const LOCK=['3d','civil','boq','interior'];
+document.head.append(el('style','',`body{font-family:Inter,system-ui,sans-serif}main{max-width:980px}h1{display:none}h2{letter-spacing:-.02em}
+input,select,button,.btn{border-radius:10px}button,.btn{cursor:pointer;font-weight:600}
+.top{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 14px;margin:-14px -14px 12px;background:#102c25;color:#fff}.top b{font-size:19px}.top b i{color:#f2b705;font-style:normal}.top a{color:#fff;text-decoration:none;font-size:14px;border:1px solid #ffffff55;border-radius:99px;padding:5px 12px}
+.hero{background:radial-gradient(circle at 85% 15%,#2d6a55,#102c25 65%);color:#fff;border-radius:22px;padding:28px 20px;text-align:center}.hero .h{font-size:clamp(30px,8vw,54px);font-weight:800;line-height:1.08;margin:8px 0}.hero em{color:#f2b705;font-style:normal}.hero svg{width:100%;max-width:520px}.hero button{width:auto;padding:13px 24px;background:#f2b705;color:#102c25;border:0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}.grid button{text-align:left;padding:16px;border-radius:16px;box-shadow:0 6px 18px #102c2514}.grid span{display:block;font-size:28px}.grid small{display:block;font-weight:400;opacity:.75}
+details{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin:8px 0}summary{font-weight:600}
+footer{background:#102c25;color:#dbe8e3;border-radius:18px;padding:20px;margin-top:28px}footer a{color:#f2b705}
+#gate{position:fixed;inset:0;background:#06140fcc;z-index:20;display:none;place-items:center;padding:16px}#gate>div{background:var(--card);border-radius:18px;padding:20px;width:100%;max-width:380px;max-height:100%;overflow:auto}#gate input,#gate button,#gate .btn{display:block;width:100%;margin:8px 0;text-align:center}`));
+const top1=el('div','',`<b>MYDIGI <i>Build</i></b><a href="tel:+919861762376">Call us</a>`);top1.className='top';main.prepend(top1);top1.onclick=e=>{if(e.target.closest('b'))go('home')};
+const SV=[['2d','📐','2D floor plan','With sizes and Vastu option'],['elev','🏡','Front elevation','Modern exterior view'],['3d','🧊','3D house','Walls, rooms and furniture'],['civil','🏗️','Civil design and BBS','Columns, beams, footing'],['boq','🧮','Material BOQ','Cement, steel, sand, bricks'],['interior','🛋️','Interiors','Kitchen, hall, bedroom']];
+function landing(){home.innerHTML=`<div class="hero"><small>ଆପଣଙ୍କ ସ୍ୱପ୍ନର ଘର · आपके सपनों का घर</small><div class="h">Your plot.<br><em>Your dream home.</em></div><p>See your floor plan and front elevation before you build.</p>
+<svg viewBox="0 0 320 150"><path d="M0 138h320" stroke="#f2b705" stroke-width="3"/><path fill="#f7f5f0" d="M60 70h200v68H60zM80 24h130v46H80z"/><path fill="#2f3437" d="M54 66h212v8H54zM74 18h142v8H74z"/><path fill="#b07a47" d="M210 36h40v102h-40z"/><path fill="#7cc0e0" d="M95 36h45v30H95zM155 36h40v30h-40zM75 86h60v38H75z"/><path fill="#8a5a30" d="M160 88h30v50h-30z"/><circle cx="32" cy="108" r="20" fill="#4f9455"/><circle cx="290" cy="112" r="17" fill="#4f9455"/><path stroke="#6d4c33" stroke-width="5" d="M32 120v18M290 122v16"/></svg>
+<div><button data-p="2d">Design my house free</button></div></div><h2>What you can do</h2><div class="grid">${SV.map(([k,i,t,d])=>`<button data-p="${k}"><span>${i}</span>${t}<small>${d}</small><small>${unlocked?'✓ Unlocked':LOCK.includes(k)?'🔒 OTP required':'✓ Free'}</small></button>`).join('')}</div>`}
+home.onclick=e=>{const b=e.target.closest('[data-p]');if(b)go(b.dataset.p)};
+main.append(el('div','faq',`<h2>Questions</h2>${[['What is free?','The 2D floor plan and one front elevation.'],['How do I unlock the rest?','Enter your name and mobile, request the code on WhatsApp, then type the code MYDIGI sends you.'],['Can I build from these drawings?','No. They are concept drawings. A certified engineer must design and verify them, with approval from your local authority.']].map(([q,a])=>`<details><summary>${q}</summary><p>${a}</p></details>`).join('')}`),
+el('footer','',`<b>MYDIGI Build</b><p><a href="tel:+919861762376">+91 98617 62376</a> · <a href="https://wa.me/917894531187">WhatsApp</a> · <a href="mailto:meridigim@proton.me">meridigim@proton.me</a></p><p>Bhubaneswar: 144/116, Chandrasekharpur, 751016</p><p><a href="https://mydigidukan.github.io/digital/">MYDIGI Dukan</a> · <a href="https://mydigidukan.github.io/digital/privacy-policy.html">Privacy Policy</a></p>`));
+const gate=el('div','gate',`<div><h2>🔒 Unlock all designs</h2><input id="gn" placeholder="Your name" maxlength="80"><input id="gp" type="tel" placeholder="10-digit mobile number"><button id="gr" class="go">1. Request code</button><div id="gw"></div><input id="gc" inputmode="numeric" maxlength="6" placeholder="6-digit code"><button id="gv" class="go">2. Unlock</button><p><small>By requesting a code, you agree that MYDIGI may contact you about your house plan.</small></p><p id="gm" aria-live="polite"></p><button id="gx">Not now</button></div>`);document.body.append(gate);
+let want='home';const openGate=p=>{want=p||page;gate.style.display='grid'};
+const rpc=async(f,b)=>{const r=await fetch(SB_URL+'/rest/v1/rpc/'+f,{method:'POST',headers:{apikey:SB_KEY,'Content-Type':'application/json'},body:JSON.stringify(b)});if(!r.ok)throw 0;const t=await r.text();return t?JSON.parse(t):null};
+const phone=()=>$('gp').value.replace(/\D/g,'').slice(-10),say=t=>$('gm').textContent=t;
+$('gx').onclick=()=>gate.style.display='none';
+$('gr').onclick=async()=>{const n=$('gn').value.trim(),p=phone();if(!n||!/^[6-9]\d{9}$/.test(p))return say('Enter your name and a valid mobile number.');say('Sending...');try{await rpc('request_access',{p_name:n,p_phone:p,p_feature:want});$('gw').innerHTML=`<a class="btn" target="_blank" rel="noopener" href="${WA+encodeURIComponent(`Please send my MYDIGI Build access code. Name: ${n}, Mobile: ${p}`)}">Send request on WhatsApp</a>`;say('Tap the WhatsApp button. We will send your code.')}catch(e){say('Could not request. Please try again.')}};
+$('gv').onclick=async()=>{try{if(await rpc('verify_access',{p_phone:phone(),p_code:$('gc').value.trim()})){unlocked=true;try{localStorage.setItem('mdb_ok','1')}catch(e){}gate.style.display='none';landing();go(want)}else say('Code not accepted. Check the number and code, or contact us.')}catch(e){say('Could not check. Please try again.')}};
+const show0=show;show=()=>{if(!unlocked&&mode){mode=0;show0();openGate('3d');return}show0()};
+const elev0=elevation;elevation=()=>{let locked=false;if(!unlocked)for(const k of['es','nt'])if($(k)&&+$(k).value){$(k).value=0;locked=true}elev0();if(locked)openGate('elev')};
+const go2=go;go=p=>{if(!unlocked&&LOCK.includes(p))return openGate(p);go2(p);if(!unlocked)[...nav.children].forEach((b,i)=>{if(LOCK.includes(PAGES[i][0]))b.textContent='🔒 '+PAGES[i][1]})};
+landing();go('home');
+</script></body></html>
