@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>MYDIGI Build | Construction marketplace and 3D house planner</title>
+<meta name="claude:search" content="A house planner and construction marketplace for India. Visitors enter plot size, facing, Vastu preference and rooms to get a dimensioned floor plan and a 3D model, then contact construction businesses.">
+<style>
+:root{--bg:#eef2f0;--card:#fff;--ink:#102c25;--line:#c9d6d0;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0c1a16;--card:#142822;--ink:#e8f1ed;--line:#2c473e;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#0c1a16;--card:#142822;--ink:#e8f1ed;--line:#2c473e;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}main{max-width:900px;margin:auto;padding:14px}
+h1{margin:6px 0}form{display:grid;grid-template-columns:1fr 1fr;gap:8px}label{font-size:13px}
+input,select,button,.btn{font:inherit;width:100%;padding:9px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink)}
+.bar{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.bar>*{width:auto;text-decoration:none}
+.go,[aria-pressed=true]{background:#f2b705;color:#102c25}.go{grid-column:1/-1}
+#plan{background:#fff;border-radius:8px;overflow:auto}#plan svg{display:block;width:100%}
+#view{height:460px;border-radius:8px;overflow:hidden;background:linear-gradient(#9fd0f5,#eaf6ff);touch-action:none;display:none}
+table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid var(--line);padding:5px;text-align:left}
+</style></head><body><main>
+<h1>MYDIGI Build: plan your house</h1>
+<form id="f"></form>
+<div class="bar" id="modes"></div><div class="bar" id="tabs"></div>
+<div id="plan"></div><div id="view"></div>
+<div class="bar"><button id="zi">Zoom in</button><button id="zo">Zoom out</button><a class="btn go" id="wa" target="_blank" rel="noopener">Send plan on WhatsApp</a></div>
+<div id="chk"></div>
+<p><small>Concept plan only. Room minimums follow National Building Code 2016 guidance. Setbacks differ by local authority, and structure and approval need a licensed architect or engineer.</small></p>
+<h2>Construction businesses</h2><div id="cats"></div>
+<h2>Get a quotation</h2>
+<form id="lead"><input id="ln" placeholder="Your name" maxlength="80" required><input id="lp" type="tel" placeholder="Mobile number" pattern="[0-9+ ]{10,15}" required><button class="go">Request a call back</button></form>
+<p id="lm"><small>By submitting, you agree that MYDIGI may contact you.</small></p>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=i=>document.getElementById(i),WA='https://wa.me/917894531187?text=';
+const sel=(id,t,o,v)=>`<label>${t}<select id="${id}">${o.map(([k,n])=>`<option value="${k}"${k==v?' selected':''}>${n}</option>`).join('')}</select></label>`,
+num=(id,t,v)=>`<label>${t} (ft)<input id="${id}" type="number" min="0" max="120" value="${v}" required></label>`,list=a=>a.map(x=>[x,x]);
+$('f').innerHTML=num('W','Plot width (road side)',30)+num('L','Plot depth',50)+sel('F','Entrance / road faces',[[90,'East'],[0,'North'],[180,'South'],[270,'West']],90)+sel('V','Vastu',[[1,'Yes, follow Vastu'],[0,'No']],1)+sel('N','Floors',list([1,2,3]),2)+sel('B','Bedrooms',list([1,2,3,4,5,6]),3)+sel('T','Bathrooms',list([1,2,3,4,5]),2)+sel('MD','Main door position',[[0,'Centre of front wall'],[1,'Side of front wall']],0)+sel('P','Car parking',[[0,'No car parking'],[1,'Front yard, open to sky'],[2,'Side of plot, covered car porch'],[3,'Side of plot, open to sky'],[4,'Outside the plot boundary']],1)+sel('ST','Staircase',[[0,'Internal private staircase'],[1,'External covered, ready for future floors'],[2,'External open, ready for future floors']],0)+sel('PO','Pooja room',[[1,'Yes'],[0,'No']],1)+sel('TH','3D theme',[[0,'Modern white'],[1,'Traditional warm'],[2,'Dark stone'],[3,'Earthy']],0)+num('SF','Front setback',10)+num('SR','Rear setback',3)+num('SS','Each side setback',3)+'<button class="go">Generate plan</button>';
+['Architects','Civil contractors','Material suppliers','Interior designers','Electrical and plumbing','Painting and flooring'].forEach(n=>$('cats').insertAdjacentHTML('beforeend',`<div class="bar"><b>${n}</b><a class="btn" target="_blank" rel="noopener" href="${WA+encodeURIComponent('I need: '+n)}">Find</a><a class="btn" target="_blank" rel="noopener" href="${WA+encodeURIComponent('Register my business: '+n)}">Register</a></div>`));
+const PW=3.5,DIR=['N','NE','E','SE','S','SW','W','NW'],PREF={Kitchen:[135,5],'Master bed':[225,5],Pooja:[45,5],Bath:[315,3],Bedroom:[270,1],Dining:[270,1],Stairs:[225,2]},FIX={Stairs:10.5,Bath:5,Pooja:4.5};
+const kind=n=>n.startsWith('Bedroom')?'Bedroom':n.startsWith('Bath')?'Bath':n;
+const ft=v=>{let i=Math.round(v*12);return Math.floor(i/12)+"'"+(i%12)+'"'};
+let D,floor=0,mode=0,zoom=1;
+function bearing(u,v){const F=+$('F').value*Math.PI/180,r=F+1.5*Math.PI,a=u-D.bw/2,b=D.bl/2-v;return(Math.atan2(a*Math.sin(r)+b*Math.sin(F),a*Math.cos(r)+b*Math.cos(F))*180/Math.PI+360)%360}
+function solve(names,side){
+ let seed=7;const rnd=()=>(seed=seed*16807%2147483647)/2147483647;let best,bs=-1e9;
+ for(let t=0;t<3000;t++){const c=[[],[]];if($('N').value>1&&$('ST').value==0)c[side].push('Stairs');
+  names.map(n=>[rnd(),n]).sort().forEach(([,n])=>c[rnd()<.5?0:1].push(n));
+  let s=0;const out=[];
+  c.forEach((col,i)=>{const fix=col.reduce((a,n)=>a+(FIX[kind(n)]||0),0),flex=col.filter(n=>!FIX[kind(n)]);if(!flex.length){col.push('Utility');flex.push('Utility')}
+   const d=(D.bl-D.ld-fix)/flex.length;s+=Math.min(0,d-9)*100-Math.abs(d-11);let v=D.ld;
+   col.forEach(n=>{const k=kind(n),h=FIX[k]||d,r={n,u:i?D.cw+PW:0,v,w:D.cw,d:h,side:i};v+=h;out.push(r);
+    if($('V').value==1&&PREF[k])s+=PREF[k][1]*3*Math.cos((bearing(r.u+r.w/2,r.v+h/2)-PREF[k][0])*Math.PI/180)})});
+  if(s>bs){bs=s;best=out}}
+ return best}
+function build(){
+ const g=k=>+$(k).value,W=g('W'),L=g('L'),n=g('N'),P=g('P'),ST=g('ST'),SS=ST?Math.max(g('SS'),3.5):g('SS'),SX=P==2||P==3?Math.max(g('SS'),10):g('SS'),SF=g('SF'),bw=W-SS-SX,bl=L-SF-g('SR');
+ D={W,L,SS,SX,P,ST,SF,bw,bl,cw:(bw-PW)/2,ld:Math.max(10,Math.min(14,bl*.3)),floors:[]};
+ D.car=!P?null:P==1?(SF>=8?{u:1,v:1-SF,w:14,d:Math.min(7,SF-2)}:null):P==4?{u:1,v:-SF-9,w:14,d:6.5}:{u:bw+(SX-6.5)/2,v:1-SF,w:6.5,d:14};
+ if(D.cw<7.9||bl-D.ld<16){$('chk').innerHTML='<b>This plot is too small for this layout after setbacks. It needs at least 19.5 ft building width and 26 ft building depth. Side parking takes 10 ft, so use a wider plot, reduce the side setback or choose another parking option.</b>';D=null;$('plan').innerHTML='';return}
+ const side=Math.cos((bearing(0,bl/2)-225)*Math.PI/180)>Math.cos((bearing(bw,bl/2)-225)*Math.PI/180)?0:1;
+ let beds=g('B'),baths=g('T'),no=0;
+ for(let f=0;f<n;f++){const nb=f?Math.ceil(beds/(n-f)):Math.floor(g('B')/n),nt=Math.min(baths,Math.ceil(baths/(n-f)));beds-=nb;baths-=nt;
+  const a=f?[]:['Kitchen','Dining',...(g('PO')?['Pooja']:[])];
+  for(let i=0;i<nb;i++){no++;a.push(no==1?'Master bed':'Bedroom '+no)}for(let i=0;i<nt;i++)a.push('Bath '+(i+1));
+  if(a.length<2)a.push('Study');
+  const rooms=solve(a,side);rooms.unshift({n:f?'Family lounge':'Living hall',u:0,v:0,w:bw,d:D.ld,side:0});
+  D.floors.push(plan(rooms,f))}
+ $('wa').href=WA+encodeURIComponent(`House plan: plot ${W}x${L} ft, ${$('F').selectedOptions[0].text} facing, ${n} floors, ${g('B')} bedrooms, ${g('T')} bathrooms, Vastu ${g('V')?'yes':'no'}`);
+ floor=Math.min(floor,n-1);show()}
+function plan(rooms,f){
+ const {bw,bl,cw,ld}=D,walls=[],fur=[];const wall=(h,at,a,b,t,o=[])=>walls.push({h,at,a,b,t,o});
+ const op=(c,w,k)=>({a:c-w/2,b:c+w/2,k}),cr=rooms.slice(1);
+ wall(1,0,0,bw,.75,f?[op(bw*.3,5,'win'),op(bw*.72,5,'win')]:$('MD').value==1?[op(2.75,3.5,'door'),op(bw*.45,4,'win'),op(bw*.78,4,'win')]:[op(bw/2,3.5,'door'),op(bw*.18,4,'win'),op(bw*.82,4,'win')]);
+ wall(1,bl,0,bw,.75,[op(bw/2,2.5,'win'),op(cw/2,3,'win'),op(bw-cw/2,3,'win')]);
+ for(const s of[0,1])wall(0,s*bw,0,bl,.75,[op(ld/2,4,'win'),...cr.filter(r=>r.side==s&&r.n!='Stairs').map(r=>op(r.v+r.d/2,kind(r.n)=='Bath'?2:Math.min(4,r.d-2),kind(r.n)=='Bath'?'vent':'win'))]);
+ if(D.ST&&f){const w=walls.find(w=>!w.h&&w.at==0);w.o=w.o.filter(o=>o.b<15.5||o.a>18.5);w.o.push({a:15.5,b:18.5,k:'door'})}
+ wall(1,ld,0,bw,.4,[op(bw/2,PW-.4,'open')]);
+ for(const s of[0,1]){const u=s?cw+PW:cw;wall(0,u,ld,bl,.4,cr.filter(r=>r.side==s).map(r=>{const k=kind(r.n),open=k=='Stairs'||k=='Dining',w=open?Math.min(6,r.d-1):k=='Bath'?2.5:3;return op(r.v+Math.min(r.d/2,w/2+.5),w,open?'open':'door')}))}
+ cr.forEach(r=>{if(r.v+r.d<bl-.2)wall(1,r.v+r.d,r.u,r.u+r.w,.4);
+  const k=kind(r.n),W=r.w,H=r.d,add=(x,y,w,d,h,c,y0=0)=>fur.push({u:r.u+(r.side?W-x-w:x),v:r.v+y,w,d,h,c,y0});
+  if(/bed/i.test(k)){const bwid=H>9.5?6:5;add(.5,(H-bwid)/2,6.25,bwid,1.6,'#8a5a36');add(.7,(H-bwid)/2+.4,1.3,bwid-.8,.4,'#fff',1.6);add(W-5.5,H-2.2,5,2,7,'#a67c52')}
+  if(k=='Kitchen'){add(.4,.3,2,H-.6,2.8,'#555');add(2.4,H-2.3,W-6,2,2.8,'#555');add(.7,H*.3,1.4,1.8,.2,'#111',2.8);add(.7,H*.65,1.4,1.5,.2,'#9cc',2.8);add(W-3,H-2.6,2.3,2.3,6,'#ccd')}
+  if(k=='Dining'){const x=W/2-2,y=H/2-1.5;add(x,y,4,3,2.5,'#7a5136');for(const i of[.4,2.4]){add(x+i,y-1.4,1.3,1.3,1.5,'#a67c52');add(x+i,y+3.1,1.3,1.3,1.5,'#a67c52')}}
+  if(k=='Bath'){add(.5,.5,1.4,2.2,1.4,'#fff');add(3,H-1.8,1.8,1.4,2.8,'#cde');add(W-3.5,.4,3,3,.2,'#9bd')}
+  if(k=='Pooja')add(.4,H/2-1.2,1.3,2.4,5,'#c9a227');
+  if(k=='Study'){add(.5,H/2-2,2,4,2.5,'#7a5136')}
+  if(k=='Stairs'){const fw=3,t=.82,x=.4;for(let i=0;i<8;i++){add(x,H-3.3-(8-i)*t+.0,fw,t,.59*(i+1),'#999');add(x+fw+.2,H-3.3-(i+1)*t,fw,t,.59*(i+10),'#aaa')}add(x,H-3.3,fw*2+.2,3,5.3,'#888')}
+ });
+ if(D.ST){for(let i=0;i<16;i++)fur.push({u:-3.3,v:2+i*.83,w:3,d:.83,h:.62*(i+1),c:'#999',y0:0});fur.push({u:-3.3,v:15.3,w:3,d:3.3,h:.5,c:'#888',y0:10})}
+ fur.push({u:bw-3.1,v:3,w:2.5,d:6,h:1.5,c:'#3f6b73',y0:0},{u:bw/2-1.5,v:4.5,w:3,d:2,h:1.2,c:'#7a5136',y0:0},{u:.6,v:4.5,w:1,d:5,h:2,c:'#222',y0:0});
+ return{rooms,walls,fur}}
+function svg(){
+ const {W,L,SS,SX,SF,bw,bl,ld,car}=D,F=D.floors[floor],X=u=>SS+u,Y=v=>L-SF-v;
+ let s=`<svg viewBox="-6 -6 ${W+12} ${L+22}" style="width:${zoom*100}%" font-family="sans-serif" text-anchor="middle" fill="#102c25">`;
+ const R=(x,y,w,h,f,st='none',sw=.1)=>s+=`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${f}" stroke="${st}" stroke-width="${sw}"/>`,T=(x,y,t,z=.8,r=0)=>s+=`<text x="${x}" y="${y}" font-size="${z}" transform="rotate(${r} ${x} ${y})">${t}</text>`;
+ R(0,0,W,L,'#f4f8f2','#d33',.2);
+ F.fur.forEach(o=>R(X(o.u),Y(o.v+o.d),o.w,o.d,'#e6e9e8','#667'));
+ F.walls.forEach(w=>{const seg=(a,b,fill,t)=>w.h?R(X(a),Y(w.at)-t/2,b-a,t,fill):R(X(w.at)-t/2,Y(b),t,b-a,fill);seg(w.a,w.b,'#222',w.t);
+  w.o.forEach(o=>{seg(o.a,o.b,'#fff',w.t+.05);if(o.k=='win'||o.k=='vent')seg(o.a,o.b,'#39f',.2);
+   if(o.k=='door'){const l=o.b-o.a,x=w.h?X(o.a):X(w.at),y=w.h?Y(w.at):Y(o.a),d=w.at>bw/2?1:-1;s+=`<path fill="none" stroke="#b45" stroke-width=".12" d="${w.h?`M${x} ${y}v${-l}A${l} ${l} 0 0 1 ${x+l} ${y}`:`M${x} ${y}h${d*l}A${l} ${l} 0 0 ${d>0?0:1} ${x} ${y-l}`}"/>`}})});
+ F.rooms.forEach(r=>{const x=X(r.u+r.w/2),y=Y(r.v+r.d/2);T(x,y,r.n,1);T(x,y+1.1,ft(r.w-.6)+' × '+ft(r.d-.4),.75)});
+ T(X(bw/2),Y(ld+4),'PASSAGE '+ft(PW-.4),.6,-90);
+ T(W/2,-1.5,'Plot width '+ft(W),1.1);T(-2,L/2,'Plot depth '+ft(L),1.1,-90);
+ T(W/2,Y(bl)-1,'Rear '+ft(+$('SR').value));T(W/2,L-SF/2,'Front setback '+ft(SF));
+ if(SS)T(SS/2,Y(bl*.7),'Side '+ft(SS),.7,-90);if(SX)T(W-.8,Y(bl*.7),'Side '+ft(SX),.7,-90);
+ if(D.ST)T(X(-1.7),Y(9),'STAIRS UP'+(D.ST==1?' (covered)':' (open)'),.8,-90);
+ if(car){R(X(car.u),Y(car.v+car.d),car.w,car.d,'#cfd8e6','#345',.2);T(X(car.u+car.w/2),Y(car.v+car.d/2),'CAR',1.2);if(D.P==2){s+=`<rect x="${X(bw+.5)}" y="${Y(16-SF)}" width="${SX-1}" height="15.5" fill="none" stroke="#c60" stroke-width=".25" stroke-dasharray="1 .6"/>`;T(X(bw+SX/2),Y(17-SF),'Covered porch',.7)}}
+ T(W/2,L+12,'ROAD ('+$('F').selectedOptions[0].text+' facing)',1.3);T(W/2,L+14,'Building '+ft(bw)+' × '+ft(bl),1);
+ s+=`<g transform="translate(${W+3} 0) rotate(${180-$('F').value})"><path d="M0 -2.5L1 1L0 .3L-1 1Z" fill="#d33"/><text y="2.6" font-size="1.4">N</text></g>`;
+ $('plan').innerHTML=s+'</svg>'}
+let R3,S,C,G,th=.5,ph=.8,rad=80;
+function three(){
+ if(!R3){R3=new THREE.WebGLRenderer({antialias:true,alpha:true});R3.shadowMap.enabled=true;$('view').append(R3.domElement);S=new THREE.Scene();C=new THREE.PerspectiveCamera(40,1,1,2000);G=new THREE.Group();const l=new THREE.DirectionalLight('#fff',.6);l.position.set(40,80,30);l.castShadow=true;Object.assign(l.shadow.camera,{left:-90,right:90,top:90,bottom:-90,far:300});l.shadow.mapSize.set(2048,2048);l.shadow.bias=-.001;S.add(G,l,new THREE.AmbientLight('#fff',.65))}
+ G.clear();const {W,L,SS,SF,bw,bl}=D,T=[['#f4f2ee','#d8cbb8'],['#f3e3bd','#b9714c'],['#6a7078','#e6e2da'],['#d9a577','#b98b62']][$('TH').value];
+ const box=(u,v,w,d,y,h,c)=>{if(w<=0||d<=0||h<=0)return;const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),new THREE.MeshStandardMaterial({color:c}));m.position.set(SS+u+w/2-W/2,y+h/2,L/2-SF-v-d/2);m.castShadow=m.receiveShadow=true;G.add(m)};
+ box(-SS,-SF,W,L,-1,.6,'#6f9b5c');
+ const house=mode==2,cut=house?10:5;
+ D.floors.forEach((F,i)=>{if(!house&&i!=floor)return;const y=house?i*10.5:0;box(0,0,bw,bl,y-.4,.4,T[1]);
+  F.fur.forEach(o=>box(o.u,o.v,o.w,o.d,y+o.y0,o.h,o.c));
+  F.walls.forEach(w=>{const seg=(a,b,z,h,c=T[0])=>{h=Math.min(h,cut-z);w.h?box(a,w.at-w.t/2,b-a,w.t,y+z,h,c):box(w.at-w.t/2,a,w.t,b-a,y+z,h,c)};
+   let p=w.a;[...w.o].sort((a,b)=>a.a-b.a).forEach(o=>{seg(p,o.a,0,10);p=o.b;const sill=o.k=='win'?3:o.k=='vent'?5:0;seg(o.a,o.b,0,sill);seg(o.a,o.b,7,3);if(sill)seg(o.a,o.b,sill,7-sill,'#6fb3d9');else if(o.k=='door'&&house)seg(o.a,o.b,0,7,'#6b3f26')});seg(p,w.b,0,10)})});
+ if(house){const y=D.floors.length*10.5;box(-.5,-.5,bw+1,bl+1,y-.4,.6,T[1]);for(const v of[0,bl-.4])box(0,v,bw,.4,y,3,T[0]);for(const u of[0,bw-.4])box(u,0,.4,bl,y,3,T[0])}
+ const lab=(t,u,v,y)=>{const c=document.createElement('canvas');c.width=320;c.height=72;const q=c.getContext('2d');q.fillStyle='#102c25';q.fillRect(0,0,320,72);q.fillStyle='#fff';q.font='bold 36px sans-serif';q.textAlign='center';q.fillText(t,160,48,310);const p=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(c),depthTest:false}));p.scale.set(7,1.6,1);p.position.set(SS+u-W/2,y,L/2-SF-v);G.add(p)};
+ const car=D.car;if(car){box(car.u,car.v,car.w,car.d,.2,2,'#b3362c');box(car.u+car.w*.15,car.v+car.d*.25,car.w*.7,car.d*.5,2.2,1.6,'#9ec9e2');lab('CAR PARKING',car.u+car.w/2,car.v+car.d/2,6);if(D.P==2){box(bw+.3,.5-SF,D.SX-.6,15.5,8.5,.4,T[1]);for(const u of[bw+.5,bw+D.SX-1])for(const v of[1-SF,15-SF])box(u,v,.5,.5,0,8.5,'#666')}}
+ if(D.ST){const top=house?D.floors.length:1;lab('STAIRS',-1.7,8,house?top*10.5+3:9);for(let i=0;i<top;i++){const y=house?i*10.5:0;for(let k=0;k<16;k+=5)box(-3.4,2+k*.83,.15,.15,y+.62*(k+1),3,'#333')}if(D.ST==1&&house){box(-3.5,1.5,3.5,17.5,top*10.5+8,.3,T[1]);for(const v of[1.5,18.7])box(-3.5,v,.3,.3,0,top*10.5+8,'#666')}}
+ D.floors[house?0:floor].rooms.forEach(r=>lab(r.n.toUpperCase(),r.u+r.w/2,r.v+r.d/2,6));
+ rad=Math.max(W,L)*1.8*zoom**-1;cam()}
+function cam(){const v=$('view'),a=v.clientWidth/v.clientHeight,r=rad*Math.max(1,.9/a);R3.setSize(v.clientWidth,v.clientHeight);C.aspect=a;C.updateProjectionMatrix();C.position.set(r*Math.sin(ph)*Math.sin(th),r*Math.cos(ph),r*Math.sin(ph)*Math.cos(th));C.lookAt(0,5,0);R3.render(S,C)}
+function tabs(id,a,cur,f){$(id).innerHTML='';a.forEach((t,i)=>{const b=document.createElement('button');b.textContent=t;b.setAttribute('aria-pressed',i==cur);b.onclick=()=>{f(i);show()};$(id).append(b)})}
+function show(){if(!D)return;tabs('modes',['2D plan','3D floor','3D house'],mode,i=>mode=i);tabs('tabs',mode==2?[]:D.floors.map((_,i)=>i?'Floor '+i:'Ground floor'),floor,i=>floor=i);
+ $('plan').style.display=mode?'none':'block';$('view').style.display=mode?'block':'none';
+ if(mode){try{three()}catch(e){$('view').textContent='3D could not start on this device.'}}else svg();
+ $('chk').innerHTML='<h3>Room check</h3><table><tr><th>Room</th><th>Clear size</th><th>Direction</th><th>NBC size</th></tr>'+D.floors[floor].rooms.map(r=>{const w=r.w-.6,d=r.d-.4,k=kind(r.n),m=/bed|Living|lounge/i.test(k)?[102,7.9]:k=='Kitchen'?[54,6]:k=='Bath'?[30,4]:null;return`<tr><td>${r.n}</td><td>${ft(w)} × ${ft(d)}</td><td>${DIR[Math.round(bearing(r.u+r.w/2,r.v+r.d/2)/45)%8]}</td><td>${m?(w*d>=m[0]&&Math.min(w,d)>=m[1]?'OK':'Small'):'-'}</td></tr>`}).join('')+'</table>'+(D.ST?'<p>External staircase: 3 ft straight flight, 17 risers of about 7.4", treads about 10". The top flight leads to the terrace for a future floor.</p>':$('N').value>1?'<p>Internal staircase: dog-legged, 3 ft flights, 17 risers of about 7", treads about 10".</p>':'')+(D.P==1&&!D.car?'<p><b>Front parking needs a front setback of 8 ft or more.</b></p>':'')}
+let p;$('view').onpointerdown=e=>{p=e;$('view').setPointerCapture(e.pointerId)};$('view').onpointermove=e=>{if(!p)return;th-=(e.clientX-p.clientX)*.01;ph=Math.min(1.45,Math.max(.05,ph-(e.clientY-p.clientY)*.01));p=e;cam()};$('view').onpointerup=$('view').onpointercancel=()=>p=null;
+$('zi').onclick=()=>{zoom*=1.25;show()};$('zo').onclick=()=>{zoom/=1.25;show()};
+$('f').onsubmit=e=>{e.preventDefault();build();$('modes').scrollIntoView()};
+const SB_URL='https://trqomoulgyirpgjdlnns.supabase.co',SB_KEY='sb_publishable_uqR-BXMi82iVBqBxFwp8UA_6Lasgomm';
+$('lead').onsubmit=async e=>{e.preventDefault();const plan=Object.fromEntries([...$('f').elements].filter(x=>x.id).map(x=>[x.id,x.value]));
+try{const r=await fetch(SB_URL+'/rest/v1/build_leads',{method:'POST',headers:{apikey:SB_KEY,'Content-Type':'application/json',Prefer:'return=minimal'},body:JSON.stringify({name:$('ln').value,phone:$('lp').value,plan})});if(!r.ok)throw 0;$('lm').textContent='Thank you. We will call you.';e.target.reset()}catch(x){$('lm').textContent='Could not send. Please use the WhatsApp button.'}};
+build();
+/* start page and linked design pages */
+const el=(tag,id,html='')=>{const e=document.createElement(tag);if(id)e.id=id;e.innerHTML=html;return e};
+const main=document.querySelector('main'),home=el('div','home'),nav=el('div','nav'),planBox=el('div','pPlan'),civ=el('div','pCivil'),elv=el('div','pElev'),boq=el('div','pBoq');nav.className='bar';
+main.insertBefore(nav,$('f'));main.insertBefore(home,$('f'));main.insertBefore(planBox,$('modes'));
+[$('modes'),$('tabs'),$('plan'),$('view'),$('zi').parentNode,$('chk')].forEach(e=>planBox.append(e));planBox.after(civ,elv,boq);
+const PAGES=[['home','Start'],['2d','2D plan'],['3d','3D plan'],['civil','Civil design and BBS'],['elev','Front elevation'],['boq','Estimate BOQ']];let page='home';
+home.innerHTML='<p>Plan your house, see it in 2D and 3D, then get a preliminary civil design and material estimate.</p>'+[['Plan your house',[['2d','Generate your 2D plan'],['3d','Generate your 3D plan']]],['Design and estimate',[['civil','Generate civil construction design'],['elev','Front elevation plan'],['boq','Estimate your BOQ']]]].map(([h,a])=>`<div class="card"><h2>${h}</h2>${a.map(([k,t])=>`<button data-p="${k}">${t}</button>`).join('')}</div>`).join('');
+home.onclick=e=>{if(e.target.dataset.p)go(e.target.dataset.p)};
+function go(p){page=p;nav.innerHTML='';PAGES.forEach(([k,t])=>{const b=el('button','',t);b.setAttribute('aria-pressed',k==p);b.onclick=()=>go(k);nav.append(b)});
+ const is3=p=='3d';home.style.display=p=='home'?'':'none';nav.style.display=p=='home'?'none':'';$('f').style.display=p=='home'?'none':'';
+ planBox.style.display=p=='2d'||is3?'':'none';civ.style.display=p=='civil'?'':'none';elv.style.display=p=='elev'?'':'none';boq.style.display=p=='boq'?'':'none';
+ if(p=='2d'){mode=0;show()}if(is3){mode=mode||1;show()}render()}
+const M=.3048,DIS='<p class="warn"><b>Disclaimer:</b> preliminary idea only, not for construction. RFC (released for construction) drawings and bar bending schedule must be designed and verified by a certified structural engineer after a soil test, and approved by the local authority (Municipality, Municipal Corporation / Mahanagarpalika or Development Authority).</p>';
+const table=(h,r)=>`<div style="overflow:auto"><table><tr>${h.map(x=>`<th>${x}</th>`).join('')}</tr>${r.map(a=>`<tr>${a.map(x=>`<td>${x}</td>`).join('')}</tr>`).join('')}</table></div>`;
+function struct(){const n=+$('N').value,{bw,bl,cw,ld}=D,xs=[0,cw,cw+PW,bw],ys=[0,ld],k=Math.ceil((bl-ld)/13);for(let i=1;i<=k;i++)ys.push(ld+(bl-ld)*i/k);
+ const span=Math.max(cw,...ys.slice(1).map((y,i)=>y-ys[i])),F=[4,5,6][n-1],depth=[4.5,5,5.5][n-1],col=n==3?[12,12,8]:[9,12,6],bd=span>12?15:12,nc=xs.length*ys.length,beam=ys.length*bw+xs.length*bl,area=bw*bl;
+ const s={n,xs,ys,F,depth,col,bd,nc,beam,area,thk:n==3?1.5:1.25};
+ const rows=[],add=(m,d,no,len)=>rows.push([m,d,Math.ceil(no),len,no*len*d*d/162]);
+ const h=(depth+2+n*10.5)*M,side=F*M-.1,bars=Math.ceil(side/.15)+1,beamM=beam*M*(n+1);
+ add('Footing mesh, both ways',12,nc*bars*2,side+.3);
+ add('Column main bars',12,nc*col[2],h+.3+n*.6);
+ add('Column ties @150 mm',8,nc*h/.15,2*(col[0]+col[1])*.0254-.16);
+ add('Beam main bars (2 top, 2 bottom)',12,4,beamM*1.15);
+ add('Beam extra bottom bars',16,2,beamM*.5);
+ add('Beam stirrups @150 mm',8,beamM/.15,2*(9+bd)*.0254-.04);
+ add('Slab bars @150 mm, both ways',8,(bw*M/.15+bl*M/.15)*n,(bw+bl)/2*M+.2);
+ s.bbs=rows;s.steel=rows.reduce((a,r)=>a+r[4],0);return s}
+function grid(s){const {bw,bl}=D;let g=`<svg viewBox="-4 -4 ${bw+8} ${bl+8}" style="width:100%;max-height:520px;background:#fff" font-size="1" text-anchor="middle">`;
+ s.ys.forEach((y,j)=>{g+=`<line x1="0" x2="${bw}" y1="${bl-y}" y2="${bl-y}" stroke="#777" stroke-width=".25"/>`;if(j)g+=`<text x="-2" y="${bl-(y+s.ys[j-1])/2}">${ft(y-s.ys[j-1])}</text>`});
+ s.xs.forEach((x,i)=>{g+=`<line y1="0" y2="${bl}" x1="${x}" x2="${x}" stroke="#777" stroke-width=".25"/>`;if(i)g+=`<text x="${(x+s.xs[i-1])/2}" y="${bl+2}">${ft(x-s.xs[i-1])}</text>`;
+  s.ys.forEach((y,j)=>g+=`<rect x="${x-.45}" y="${bl-y-.5}" width=".9" height="1" fill="#c22"/><text x="${x}" y="${bl-y-.8}">C${j*s.xs.length+i+1}</text>`)});
+ return g+`<text x="${bw/2}" y="${bl+3.5}">ROAD SIDE (column centre to centre)</text></svg>`}
+function civil(){const s=struct(),pit=s.F+1;civ.innerHTML='<h2>Preliminary civil design</h2>'+DIS+grid(s)+table(['Item','Basic design idea'],[
+ ['Columns',`${s.nc} nos, ${s.col[0]}" × ${s.col[1]}", ${s.col[2]} bars of 12 mm, 8 mm ties @150 mm`],['Plinth, floor and roof beams',`9" × ${s.bd}", 2+2 bars of 12 mm, 2 extra of 16 mm, 8 mm stirrups`],['Slab','5" (125 mm) thick, 8 mm @150 mm both ways'],
+ ['Footing',`${s.F}' × ${s.F}' × ${ft(s.thk)}, 12 mm @150 mm both ways`],['Excavation per pit',`${pit}' × ${pit}', ${ft(s.depth)} deep`],['PCC bed','4" thick, M10 (1:3:6)'],['RCC grade','M20 (1:1.5:3) minimum; M25 for coastal or wet sites'],['Steel','Fe500D'],['Clear cover','Footing 50, column 40, beam 25, slab 20 mm'],['Assumption','Medium soil, about 150 kN/m² bearing capacity']])+
+ '<h3>Bar bending schedule (approximate)</h3>'+table(['Member','Dia mm','Nos','Length m','Weight kg'],s.bbs.map(r=>[r[0],r[1],r[2],r[3].toFixed(2),Math.round(r[4])]))+`<p><b>Total steel: about ${Math.round(s.steel)} kg</b></p>`}
+function estimate(){const s=struct(),c=M**3,pit=(s.F+1)**2;
+ const exc=s.nc*pit*s.depth*c,pcc=s.nc*pit/3*c,rcc=(s.nc*s.F*s.F*s.thk+s.nc*s.col[0]*s.col[1]/144*(s.depth+2+s.n*10.5)+s.beam*(s.n+1)*.75*s.bd/12+s.area*s.n*5/12)*c;
+ let brick=0,face=0;D.floors.forEach(f=>f.walls.forEach(w=>{const a=(w.b-w.a)*9.25-w.o.reduce((t,o)=>t+(o.b-o.a)*(o.k=='win'?4:o.k=='vent'?2:7),0);brick+=Math.max(0,a)*w.t*c;face+=Math.max(0,a)*2*M*M}));
+ const W=1.05,cement=(rcc*8.07+pcc*4.44+brick*1.23+face*.066)*W,sand=(rcc*.42+pcc*.46+brick*.26+face*.0137)*W,agg=(rcc*.84+pcc*.92)*W,cft=v=>`${v.toFixed(1)} m³ (${Math.round(v*35.31)} cft)`;
+ boq.innerHTML='<h2>Estimated BOQ</h2>'+DIS+table(['Material or work','Quantity'],[['Cement (50 kg bags)',Math.ceil(cement)],['Reinforcement steel',Math.round(s.steel*W)+' kg'],['Sand',cft(sand)],['Aggregate',cft(agg)],['Bricks (modular)',Math.ceil(brick*500*W)],['Excavation',cft(exc)],['PCC M10',cft(pcc)],['RCC M20',cft(rcc)]])+'<p><small>Includes 5% wastage. Excludes flooring, finishes, doors, windows, plumbing, electrical, compound wall, staircase and soil filling.</small></p>'}
+function elevation(){const n=+$('N').value,{bw}=D,H=10.5,top=1.5+n*H,T=[['#f4f2ee','#8a5a36'],['#f3e3bd','#a8442a'],['#6a7078','#c9a227'],['#d9a577','#5c4033']][$('TH').value];
+ let g=`<svg viewBox="-8 -12 ${bw+18} ${top+17}" style="width:100%;background:#dff0fc" font-size="1" text-anchor="middle">`;
+ const R=(x,y,w,h,f)=>g+=`<rect x="${x}" y="${top-y-h}" width="${w}" height="${h}" fill="${f}" stroke="#333" stroke-width=".1"/>`;
+ R(0,0,bw,1.5,'#999');
+ D.floors.forEach((f,i)=>{const y=1.5+i*H;R(0,y,bw,H,T[0]);R(-.4,y+H-.6,bw+.8,.6,T[1]);
+  f.walls[0].o.forEach(o=>{const door=o.k=='door',w=o.b-o.a;R(o.a,y+(door?0:3),w,door?7:4,door?T[1]:'#6fb3d9');R(o.a-.5,y+7.2,w+1,.4,T[1])});
+  if(i){R(bw*.15,y,bw*.7,.4,T[1]);for(let x=bw*.15;x<=bw*.85;x+=bw*.7/10)R(x,y+.4,.12,2.6,'#444');R(bw*.15,y+3,bw*.7,.2,'#444')}
+  g+=`<text x="${bw+4}" y="${top-y-H/2}">${i?'Floor '+i:'Ground'} 10'6"</text>`});
+ if($('TH').value==1)g+=`<polygon points="-1.5,0 ${bw/2},-6 ${bw+1.5},0" fill="${T[1]}"/>`;else{R(0,top,bw,3,T[0]);R(-.3,top+3,bw+.6,.4,T[1])}
+ if(+$('ST').value)for(let k=0;k<16;k++)R(-4+k*.22,1.5+k*.62,.6,.62,'#888');
+ if(+$('P').value==2){R(bw+.3,9,7,.6,T[1]);R(bw+6.5,0,.4,9,'#555')}
+ g+=`<text x="${bw/2}" y="${top+3}">Front width ${ft(bw)} · height to roof slab ${ft(top)}</text></svg>`;
+ elv.innerHTML=`<h2>Front elevation (${$('F').selectedOptions[0].text} facing)</h2>`+g+'<p><small>Drawn from your floor plan and theme. Concept only; final elevation and approval drawings need a registered architect.</small></p>'}
+function render(){const f={civil,elev:elevation,boq:estimate}[page];if(!f)return;const box={civil:civ,elev:elv,boq}[page];if(D)f();else box.innerHTML='<p>Increase the plot size above to generate this.</p>'}
+const build0=build;build=()=>{build0();render()};
+document.head.append(el('style','','.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin:12px 0}.card h2{margin:0 0 8px}.card button{margin:4px 0;text-align:left;font-weight:600}.warn{border-left:4px solid #f2b705;padding-left:10px}'));
+document.querySelector('h1').textContent='MYDIGI Build';
+go('home');
+</script></body></html>
